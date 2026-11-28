@@ -1,11 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from '@supabase/supabase-js';
-
-// Initialize Supabase client
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+import { UsersService } from "@/lib/services";
+import { getSupabaseServerClient } from "@/lib/supabase-client";
 
 export async function PATCH(
   request: NextRequest,
@@ -14,72 +9,53 @@ export async function PATCH(
   try {
     const { id } = await params;
     const body = await request.json();
-    
-    // Transform frontend data to database format
-    const updateData: any = {};
-    if (body.label) updateData.title = body.label;
-    if (body.address) updateData.full_address = body.address;
-    if (body.city) updateData.city = body.city;
-    if (body.province) updateData.province = body.province;
-    if (body.postalCode) updateData.postal_code = body.postalCode;
-    if (body.isDefault !== undefined) updateData.is_default = body.isDefault;
-    
-    // If setting as default, update other addresses first
+
+    const client = getSupabaseServerClient();
+
     if (body.isDefault) {
-      // Get the address to find user_id
-      const { data: currentAddress } = await supabase
-        .from('addresses')
-        .select('user_id')
-        .eq('id', id)
+      const { data: current } = await client
+        .from("addresses")
+        .select("user_id")
+        .eq("id", id)
         .single();
-        
-      if (currentAddress) {
-        await supabase
-          .from('addresses')
+
+      if (current) {
+        await client
+          .from("addresses")
           .update({ is_default: false })
-          .eq('user_id', currentAddress.user_id);
+          .eq("user_id", current.user_id);
       }
     }
-    
-    // Update the address
-    const { data: address, error } = await supabase
-      .from('addresses')
-      .update(updateData)
-      .eq('id', id)
-      .select()
-      .single();
-    
-    if (error) {
-      console.error('Update address error:', error);
+
+    const updated = await UsersService.updateAddress(id, {
+      label: body.label || body.title,
+      address: body.address || body.full_address,
+      city: body.city,
+      province: body.province,
+      postal_code: body.postalCode || body.postal_code,
+      is_default: body.isDefault,
+    });
+
+    if (!updated) {
       return NextResponse.json(
-        { message: "Failed to update address" },
-        { status: 500 }
-      );
-    }
-    
-    if (!address) {
-      return NextResponse.json(
-        { message: "Address not found" },
+        { message: "Address not found or update failed" },
         { status: 404 }
       );
     }
-    
-    // Transform back to frontend format
-    const transformedAddress = {
-      id: address.id,
-      userId: address.user_id,
-      label: address.title,
-      address: address.full_address,
-      city: address.city,
-      province: address.province,
-      postalCode: address.postal_code,
-      isDefault: address.is_default,
-      createdAt: address.created_at
-    };
-    
-    return NextResponse.json(transformedAddress);
+
+    return NextResponse.json({
+      id: updated.id,
+      userId: updated.user_id,
+      label: updated.label,
+      address: updated.address,
+      city: updated.city,
+      province: updated.province,
+      postalCode: updated.postal_code,
+      isDefault: updated.is_default,
+      createdAt: updated.created_at,
+    });
   } catch (error: any) {
-    console.error('Update address error:', error);
+    console.error("Update address error:", error);
     return NextResponse.json(
       { message: error.message || "Failed to update address" },
       { status: 500 }
@@ -93,23 +69,18 @@ export async function DELETE(
 ) {
   try {
     const { id } = await params;
-    
-    const { error } = await supabase
-      .from('addresses')
-      .delete()
-      .eq('id', id);
-    
-    if (error) {
-      console.error('Delete address error:', error);
+    const success = await UsersService.deleteAddress(id);
+
+    if (!success) {
       return NextResponse.json(
         { message: "Failed to delete address" },
         { status: 500 }
       );
     }
-    
-    return new NextResponse(null, { status: 204 });
+
+    return NextResponse.json({ success: true, message: "Address deleted" });
   } catch (error: any) {
-    console.error('Delete address error:', error);
+    console.error("Delete address error:", error);
     return NextResponse.json(
       { message: error.message || "Failed to delete address" },
       { status: 500 }

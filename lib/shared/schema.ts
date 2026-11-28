@@ -7,7 +7,6 @@ export const users = pgTable("users", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   fullName: text("full_name").notNull(),
   email: text("email").notNull().unique(),
-  password: text("password").notNull(),
   phoneNumber: text("phone_number"),
   whatsappNumber: text("whatsapp_number"),
   address: text("address"),
@@ -224,7 +223,6 @@ export const activityLogs = pgTable("activity_logs", {
 // Insert schemas
 export const insertUserSchema = createInsertSchema(users, {
   email: z.string().email(),
-  password: z.string().min(6),
   fullName: z.string().min(2),
 }).omit({
   id: true,
@@ -233,6 +231,8 @@ export const insertUserSchema = createInsertSchema(users, {
   walletBalance: true,
   totalEarnings: true,
   pendingEarnings: true,
+}).extend({
+  password: z.string().min(6).optional(),
 });
 
 export const insertCategorySchema = createInsertSchema(categories).omit({

@@ -23,6 +23,10 @@ const nextConfig = {
         protocol: 'https',
         hostname: '**.replit.dev',
       },
+      {
+        protocol: 'https',
+        hostname: '**.supabase.co',
+      },
     ],
     formats: ['image/webp', 'image/avif'],
     deviceSizes: [640, 750, 828, 1080, 1200],

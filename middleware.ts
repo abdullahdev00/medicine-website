@@ -34,11 +34,8 @@ export async function middleware(request: NextRequest) {
     if (pathname.includes('/products') || pathname.includes('/categories')) {
       res.headers.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
     }
-    else if (pathname.includes('/users') || pathname.includes('/admin')) {
-      res.headers.set('Cache-Control', 'no-store, must-revalidate');
-    }
     else {
-      res.headers.set('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=120');
+      res.headers.set('Cache-Control', 'no-store, must-revalidate');
     }
   }
 

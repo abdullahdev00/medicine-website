@@ -1,36 +1,41 @@
 /**
  * Supabase Client Singleton - Prevents multiple client instances
- * Fixes: Multiple GoTrueClient instances detected error
+ * Works with both legacy anon keys and modern sb_publishable keys.
  */
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from '@/types/database';
 
-// Singleton instance
-let supabaseInstance: SupabaseClient | null = null;
+// Singleton instances
+let supabaseInstance: SupabaseClient<Database> | null = null;
+let supabaseServerInstance: SupabaseClient<Database> | null = null;
+
+const getUrl = (): string => process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const getAnonKey = (): string =>
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+  '';
 
 /**
- * Get or create Supabase client instance
+ * Get or create Supabase client instance (Client-side / Public)
  */
-export function getSupabaseClient(): SupabaseClient {
-  // Return existing instance if available
+export function getSupabaseClient(): SupabaseClient<Database> {
   if (supabaseInstance) {
     return supabaseInstance;
   }
 
-  // Validate environment variables
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const supabaseUrl = getUrl();
+  const supabaseAnonKey = getAnonKey();
 
   if (!supabaseUrl || !supabaseAnonKey) {
-    throw new Error('Missing Supabase environment variables');
+    console.warn('⚠️ Missing Supabase environment variables');
   }
 
-  // Create new instance
-  supabaseInstance = createClient(supabaseUrl, supabaseAnonKey, {
+  supabaseInstance = createClient<Database>(supabaseUrl, supabaseAnonKey, {
     auth: {
       persistSession: true,
       autoRefreshToken: true,
-      detectSessionInUrl: true,
+      detectSessionInUrl: typeof window !== 'undefined',
       storage: typeof window !== 'undefined' ? window.localStorage : undefined,
     },
     global: {
@@ -44,22 +49,27 @@ export function getSupabaseClient(): SupabaseClient {
 }
 
 /**
- * Get Supabase client for server-side operations (with service role key)
+ * Get Supabase client for server-side operations
+ * Falls back safely to publishable/anon key if service role key is not configured.
  */
-export function getSupabaseServerClient(): SupabaseClient {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!supabaseUrl || !supabaseServiceKey) {
-    throw new Error('Missing Supabase server environment variables');
+export function getSupabaseServerClient(): SupabaseClient<Database> {
+  if (supabaseServerInstance) {
+    return supabaseServerInstance;
   }
 
-  return createClient(supabaseUrl, supabaseServiceKey, {
+  const supabaseUrl = getUrl();
+  const supabaseKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    getAnonKey();
+
+  supabaseServerInstance = createClient<Database>(supabaseUrl, supabaseKey, {
     auth: {
       autoRefreshToken: false,
       persistSession: false,
     },
   });
+
+  return supabaseServerInstance;
 }
 
 /**
@@ -67,7 +77,6 @@ export function getSupabaseServerClient(): SupabaseClient {
  */
 export function resetSupabaseClient(): void {
   if (supabaseInstance) {
-    // Sign out and clear session
     supabaseInstance.auth.signOut();
     supabaseInstance = null;
   }

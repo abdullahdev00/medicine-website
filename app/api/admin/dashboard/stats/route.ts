@@ -1,80 +1,56 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db/client";
-import { users, orders, paymentRequests } from "@/shared/schema";
 import { verifyAdmin } from "@/lib/admin-middleware";
-import { eq, desc, sql } from "drizzle-orm";
+import { getSupabaseServerClient } from "@/lib/supabase-client";
 
 export async function GET(request: NextRequest) {
   try {
-    // Verify admin authentication
     await verifyAdmin();
-    
-    // Get counts using optimized queries with error handling
-    const userCountArray = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(users)
-      .catch(() => []);
-    const userCount = userCountArray?.[0];
-    
-    const orderCountArray = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(orders)
-      .catch(() => []);
-    const orderCount = orderCountArray?.[0];
-    
-    // Get revenue from delivered orders
-    const revenueResultArray = await db
-      .select({ 
-        total: sql<number>`COALESCE(SUM(${orders.totalPrice}), 0)::numeric` 
-      })
-      .from(orders)
-      .where(eq(orders.status, "delivered"))
-      .catch(() => []);
-    const revenueResult = revenueResultArray?.[0];
-    
-    // Get pending counts
-    const pendingOrderCountArray = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(orders)
-      .where(eq(orders.status, "pending"))
-      .catch(() => []);
-    const pendingOrderCount = pendingOrderCountArray?.[0];
-    
-    const pendingPaymentCountArray = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(paymentRequests)
-      .where(eq(paymentRequests.status, "pending"))
-      .catch(() => []);
-    const pendingPaymentCount = pendingPaymentCountArray?.[0];
-    
-    // Get recent orders with user info
-    const recentOrders = await db
-      .select({
-        id: orders.id,
-        userId: orders.userId,
-        status: orders.status,
-        totalPrice: orders.totalPrice,
-        paymentMethod: orders.paymentMethod,
-        createdAt: orders.createdAt,
-        userName: users.fullName,
-        userEmail: users.email,
-      })
-      .from(orders)
-      .leftJoin(users, eq(orders.userId, users.id))
-      .orderBy(desc(orders.createdAt))
-      .limit(10)
-      .catch(() => []); // Return empty array if query fails
-    
+
+    const client = getSupabaseServerClient();
+
+    const [
+      { count: totalUsers },
+      { count: totalOrders },
+      { count: pendingOrdersCount },
+      { count: pendingPaymentsCount },
+      { data: deliveredOrders },
+      { data: recentOrdersData },
+    ] = await Promise.all([
+      client.from('users').select('*', { count: 'exact', head: true }),
+      client.from('orders').select('*', { count: 'exact', head: true }),
+      client.from('orders').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
+      client.from('payment_requests').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
+      client.from('orders').select('total_price').eq('status', 'delivered'),
+      client
+        .from('orders')
+        .select('id, user_id, status, total_price, payment_method, created_at, users(full_name, email)')
+        .order('created_at', { ascending: false })
+        .limit(10),
+    ]);
+
+    const totalRevenue = (deliveredOrders || []).reduce(
+      (sum, o) => sum + Number(o.total_price || 0),
+      0
+    );
+
+    const recentOrders = (recentOrdersData || []).map((o: any) => ({
+      id: o.id,
+      userId: o.user_id,
+      status: o.status,
+      totalPrice: Number(o.total_price || 0),
+      paymentMethod: o.payment_method,
+      createdAt: o.created_at,
+      userName: o.users?.full_name || 'Customer',
+      userEmail: o.users?.email || '',
+    }));
+
     return NextResponse.json({
-      totalUsers: userCount?.count || 0,
-      totalOrders: orderCount?.count || 0,
-      totalRevenue: Number(revenueResult?.total || 0),
-      pendingOrders: pendingOrderCount?.count || 0,
-      pendingPayments: pendingPaymentCount?.count || 0,
-      recentOrders: recentOrders.map(order => ({
-        ...order,
-        totalPrice: Number(order.totalPrice),
-      })),
+      totalUsers: totalUsers || 0,
+      totalOrders: totalOrders || 0,
+      totalRevenue,
+      pendingOrders: pendingOrdersCount || 0,
+      pendingPayments: pendingPaymentsCount || 0,
+      recentOrders,
     });
   } catch (error: any) {
     if (error.message === "Unauthorized") {

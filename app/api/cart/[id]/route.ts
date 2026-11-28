@@ -1,12 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from '@supabase/supabase-js';
+import { ProductsService } from "@/lib/services";
 import { inMemoryCart } from "@/lib/cart/in-memory-cart";
-
-// Initialize Supabase client
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
 
 export async function DELETE(
   request: NextRequest,
@@ -14,8 +8,8 @@ export async function DELETE(
 ) {
   try {
     const searchParams = request.nextUrl.searchParams;
-    const userId = searchParams.get('userId');
-    
+    const userId = searchParams.get("userId");
+
     if (!userId) {
       return NextResponse.json(
         { message: "userId is required" },
@@ -23,34 +17,16 @@ export async function DELETE(
       );
     }
 
-    const updatedCart = inMemoryCart.remove(userId, (await params).id);
-    
-    // Enrich cart items with product details
+    const { id } = await params;
+    const updatedCart = inMemoryCart.remove(userId, id);
+
     const cartWithProducts = await Promise.all(
-      updatedCart.map(async (item) => {
-        const { data: product } = await supabase
-          .from('products')
-          .select('*')
-          .eq('id', item.productId)
-          .single();
-        
-        if (product) {
-          const transformedProduct = {
-            id: product.id,
-            name: product.name,
-            description: product.description,
-            categoryId: product.category_id,
-            images: product.images || [],
-            rating: product.rating,
-            variants: product.variants || [],
-            inStock: product.in_stock,
-          };
-          return { ...item, product: transformedProduct };
-        }
-        return item;
+      updatedCart.map(async (item: any) => {
+        const product = await ProductsService.getById(item.productId);
+        return product ? { ...item, product } : item;
       })
     );
-    
+
     return NextResponse.json({ success: true, cart: cartWithProducts });
   } catch (error: any) {
     return NextResponse.json(
@@ -66,9 +42,9 @@ export async function PATCH(
 ) {
   try {
     const searchParams = request.nextUrl.searchParams;
-    const userId = searchParams.get('userId');
+    const userId = searchParams.get("userId");
     const { quantity } = await request.json();
-    
+
     if (!userId) {
       return NextResponse.json(
         { message: "userId is required" },
@@ -76,42 +52,17 @@ export async function PATCH(
       );
     }
 
-    const item = inMemoryCart.update(userId, (await params).id, quantity);
-    
-    if (!item) {
-      return NextResponse.json(
-        { message: "Cart item not found" },
-        { status: 404 }
-      );
-    }
-    
-    // Get the full updated cart and enrich with product details
+    const { id } = await params;
+    inMemoryCart.update(userId, id, quantity);
     const updatedCart = inMemoryCart.get(userId);
+
     const cartWithProducts = await Promise.all(
-      updatedCart.map(async (cartItem) => {
-        const { data: product } = await supabase
-          .from('products')
-          .select('*')
-          .eq('id', cartItem.productId)
-          .single();
-        
-        if (product) {
-          const transformedProduct = {
-            id: product.id,
-            name: product.name,
-            description: product.description,
-            categoryId: product.category_id,
-            images: product.images || [],
-            rating: product.rating,
-            variants: product.variants || [],
-            inStock: product.in_stock,
-          };
-          return { ...cartItem, product: transformedProduct };
-        }
-        return cartItem;
+      updatedCart.map(async (item: any) => {
+        const product = await ProductsService.getById(item.productId);
+        return product ? { ...item, product } : item;
       })
     );
-    
+
     return NextResponse.json({ success: true, cart: cartWithProducts });
   } catch (error: any) {
     return NextResponse.json(

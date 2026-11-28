@@ -1,66 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from '@supabase/supabase-js';
-
-// Initialize Supabase client for server-side operations
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+import { getSupabaseServerClient } from "@/lib/supabase-client";
 
 export async function POST(request: NextRequest) {
   try {
     const { phoneNumber, whatsappNumber } = await request.json();
-    
-    console.log('🔍 Checking phone numbers:', { phoneNumber, whatsappNumber });
-    
+    const client = getSupabaseServerClient();
+
     const results = {
       phoneExists: false,
       whatsappExists: false,
-      message: ''
+      message: '',
     };
 
-    // Check if phone number exists in user_profiles table
     if (phoneNumber) {
-      const { data: phoneData, error: phoneError } = await supabase
-        .from('user_profiles')
-        .select('id, phone_number')
+      const { data } = await client
+        .from('users')
+        .select('id')
         .eq('phone_number', phoneNumber)
-        .single();
+        .limit(1);
 
-      if (phoneError && phoneError.code !== 'PGRST116') {
-        console.error('Phone check error:', phoneError);
-      } else if (phoneData) {
+      if (data && data.length > 0) {
         results.phoneExists = true;
-        console.log('📱 Phone number already exists:', phoneNumber);
       }
     }
 
-    // Check if WhatsApp number exists in user_profiles table
     if (whatsappNumber) {
-      const { data: whatsappData, error: whatsappError } = await supabase
-        .from('user_profiles')
-        .select('id, whatsapp_number')
+      const { data } = await client
+        .from('users')
+        .select('id')
         .eq('whatsapp_number', whatsappNumber)
-        .single();
+        .limit(1);
 
-      if (whatsappError && whatsappError.code !== 'PGRST116') {
-        console.error('WhatsApp check error:', whatsappError);
-      } else if (whatsappData) {
+      if (data && data.length > 0) {
         results.whatsappExists = true;
-        console.log('💬 WhatsApp number already exists:', whatsappNumber);
       }
     }
 
     return NextResponse.json(results);
-
   } catch (error: any) {
-    console.error('❌ Phone check API error:', error);
+    console.error('Phone check error:', error);
     return NextResponse.json(
-      { 
-        phoneExists: false, 
-        whatsappExists: false, 
-        message: "Error checking phone numbers" 
-      },
+      { message: error.message || "Failed to check phone number" },
       { status: 500 }
     );
   }

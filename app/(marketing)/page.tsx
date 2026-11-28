@@ -24,12 +24,11 @@ export default async function HomePage() {
               : img
           )
         : ['/images/placeholder.svg'],
-    })) as Product[];
+    })) as unknown as Product[];
 
-    return <HomeClient initialProducts={productsWithPrice} initialCategories={categories} />;
+    return <HomeClient initialProducts={productsWithPrice} initialCategories={categories as unknown as Category[]} />;
   } catch (error) {
     console.error('Database connection error:', error);
-    // Return with empty data if database fails
     return <HomeClient initialProducts={[]} initialCategories={[]} />;
   }
 }

@@ -1,23 +1,33 @@
-import { createClient } from '@supabase/supabase-js';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import * as schema from '../../shared/schema';
+import { supabase as supabaseClient } from '../supabase-client';
 
-if (!process.env.DATABASE_URL) {
-  throw new Error('DATABASE_URL must be set');
+const databaseUrl = process.env.DATABASE_URL;
+
+// Re-export modern Supabase client
+export const supabase = supabaseClient;
+
+// Safe Drizzle ORM client initialization
+let dbInstance: any = null;
+
+if (databaseUrl && !databaseUrl.includes('YOUR_PASSWORD')) {
+  try {
+    const client = postgres(databaseUrl, {
+      ssl: 'require',
+      max: 10,
+      prepare: false,
+    });
+    dbInstance = drizzle(client, { schema });
+  } catch (error) {
+    console.warn('⚠️ Could not connect to Postgres via Drizzle, fallback to Supabase SDK:', error);
+  }
 }
 
-// Use postgres for Drizzle ORM
-const client = postgres(process.env.DATABASE_URL, {
-  ssl: 'require',
-  max: 10,
-  prepare: false,
+// Fallback proxy to avoid crash if db is imported in legacy files
+export const db = dbInstance || new Proxy({}, {
+  get(_target, prop) {
+    console.warn(`⚠️ Warning: Accessing legacy Drizzle ORM db.${String(prop)} without DATABASE_URL. Migrate to Supabase SDK.`);
+    return () => Promise.resolve([]);
+  }
 });
-
-export const db = drizzle(client, { schema });
-
-// Supabase client for additional features
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-
-export const supabase = createClient(supabaseUrl, supabaseKey);

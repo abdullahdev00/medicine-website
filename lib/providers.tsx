@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode } from
 import { QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from 'next-themes'
 import { queryClient } from './queryClient'
+import { supabase } from './supabase-client'
 import type { User, Admin } from '@shared/schema'
 
 interface AuthContextType {
@@ -48,6 +49,24 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
           setIsLoading(false);
           return;
         }
+
+        // Check native Supabase session
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) {
+          const userData = {
+            id: session.user.id,
+            email: session.user.email,
+            fullName: session.user.user_metadata?.full_name || session.user.email?.split('@')[0],
+            userType: 'user'
+          };
+          localStorage.setItem('user', JSON.stringify(userData));
+          localStorage.setItem('isLoggedIn', 'true');
+          setUser(userData as any);
+          setAuthChecked(true);
+          setIsInitialized(true);
+          setIsLoading(false);
+          return;
+        }
         
         // No valid session found
         console.log('❌ Auth: No valid session found');
@@ -68,6 +87,39 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     initializeAuth();
+  }, []);
+
+  // Listen for Supabase auth state changes
+  useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (event, session) => {
+        if (event === 'SIGNED_OUT') {
+          setUser(null);
+          if (typeof window !== 'undefined') {
+            localStorage.removeItem('user');
+            localStorage.removeItem('isLoggedIn');
+          }
+        } else if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
+          if (session?.user) {
+            const userData = {
+              id: session.user.id,
+              email: session.user.email,
+              fullName: session.user.user_metadata?.full_name || session.user.email?.split('@')[0],
+              userType: 'user'
+            };
+            if (typeof window !== 'undefined') {
+              localStorage.setItem('user', JSON.stringify(userData));
+              localStorage.setItem('isLoggedIn', 'true');
+            }
+            setUser(userData as any);
+          }
+        }
+      }
+    );
+
+    return () => {
+      subscription.unsubscribe();
+    };
   }, []);
 
   // Listen for storage changes
@@ -114,12 +166,17 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const logout = () => {
+  const logout = async () => {
     setUser(null);
     if (typeof window !== 'undefined') {
       localStorage.removeItem('user');
       localStorage.removeItem('isLoggedIn');
       console.log('User logged out and localStorage cleared');
+    }
+    try {
+      await supabase.auth.signOut();
+    } catch (e) {
+      console.warn('Supabase signout notice:', e);
     }
   };
 

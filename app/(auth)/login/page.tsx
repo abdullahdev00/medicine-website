@@ -72,8 +72,43 @@ export default function LoginPage() {
     const password = loginData.password;
 
     try {
-      // Use Supabase authentication
-      const { user } = await signIn(email, password);
+      // Use native Supabase authentication
+      let user: any = null;
+      try {
+        const result = await signIn(email, password);
+        user = result.user;
+      } catch (userAuthError: any) {
+        // If user signin failed, check if this is an admin account
+        try {
+          const adminRes = await fetch('/api/admin/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password }),
+            credentials: 'include',
+          });
+          if (adminRes.ok) {
+            const adminData = await adminRes.json();
+            const adminUser = {
+              id: adminData.admin?.id || 'admin',
+              email: adminData.admin?.email || email,
+              fullName: adminData.admin?.fullName || 'Admin',
+              userType: 'admin',
+            };
+            localStorage.setItem('user', JSON.stringify(adminUser));
+            localStorage.setItem('isLoggedIn', 'true');
+            login(adminUser);
+            toast({
+              title: "Welcome Admin!",
+              description: "Redirecting to admin dashboard...",
+            });
+            router.push("/admin");
+            return;
+          }
+        } catch (adminErr) {
+          // Ignore and continue with regular auth error
+        }
+        throw userAuthError;
+      }
       
       if (user) {
         // Check if email is verified
@@ -83,49 +118,20 @@ export default function LoginPage() {
           return;
         }
         
-        // Create user object for local auth context FIRST
+        // Create user object for local auth context
         const userData = {
           id: user.id,
           email: user.email,
-          fullName: user.user_metadata?.full_name || user.email,
+          fullName: user.user_metadata?.full_name || user.email?.split('@')[0],
           userType: "user"
         };
         
-        // Store user in localStorage IMMEDIATELY (before database sync)
         localStorage.setItem('user', JSON.stringify(userData));
         localStorage.setItem('isLoggedIn', 'true');
-        console.log('✅ User stored in localStorage:', userData);
-        
-        // Update auth context
         login(userData);
         
-        // Sync user to local database for API compatibility (non-blocking)
-        try {
-          const response = await fetch('/api/users/sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              id: user.id,
-              email: user.email,
-              fullName: user.user_metadata?.full_name || user.email,
-            })
-          });
-          
-          if (!response.ok) {
-            const errorData = await response.json();
-            console.warn('⚠️ User sync failed during login:', errorData.message);
-            
-            // Log warning for database issues
-            console.warn('⚠️ Database sync failed - some features may be limited');
-          } else {
-            console.log('✅ User synced successfully to database');
-          }
-        } catch (syncError) {
-          console.warn('⚠️ User sync network error during login:', syncError);
-        }
-        
         router.push("/");
-        console.log('✅ Login successful, redirecting to dashboard');
+        console.log('✅ Login successful, redirecting to home');
       }
     } catch (error: any) {
       console.error('Login error:', error);

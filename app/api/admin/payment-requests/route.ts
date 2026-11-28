@@ -1,94 +1,69 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db/client";
-import { paymentRequests } from "@/shared/schema";
 import { verifyAdmin } from "@/lib/admin-middleware";
-import { desc, eq, sql, and } from "drizzle-orm";
+import { getSupabaseServerClient } from "@/lib/supabase-client";
 
 export async function GET(request: NextRequest) {
   try {
-    // Verify admin authentication
     await verifyAdmin();
-    
-    // Get search params for filtering and pagination
+
     const { searchParams } = new URL(request.url);
     const page = parseInt(searchParams.get("page") || "1");
     const limit = parseInt(searchParams.get("limit") || "50");
     const status = searchParams.get("status") || "";
     const userId = searchParams.get("userId") || "";
     const offset = (page - 1) * limit;
-    
-    // Build query with filters
-    let conditions = [];
-    
+
+    const client = getSupabaseServerClient();
+    let query = client
+      .from('payment_requests')
+      .select('*, users(full_name, email, phone_number)', { count: 'exact' })
+      .order('created_at', { ascending: false })
+      .range(offset, offset + limit - 1);
+
     if (status) {
-      conditions.push(eq(paymentRequests.status, status as any));
+      query = query.eq('status', status);
     }
-    
     if (userId) {
-      conditions.push(eq(paymentRequests.userId, userId));
+      query = query.eq('user_id', userId);
     }
-    
-    // Build main query without user join (users table doesn't exist)
-    const query = db
-      .select({
-        id: paymentRequests.id,
-        userId: paymentRequests.userId,
-        type: paymentRequests.type,
-        amount: paymentRequests.amount,
-        status: paymentRequests.status,
-        paymentMethod: paymentRequests.paymentMethod,
-        receiptUrl: paymentRequests.receiptUrl,
-        rejectionReason: paymentRequests.rejectionReason,
-        adminNotes: paymentRequests.adminNotes,
-        orderId: paymentRequests.orderId,
-        orderData: paymentRequests.orderData,
-        paymentAccountId: paymentRequests.paymentAccountId,
-        createdAt: paymentRequests.createdAt,
-        updatedAt: paymentRequests.updatedAt,
-      })
-      .from(paymentRequests);
-    
-    // Build the final query with conditions
-    const finalQuery = conditions.length > 0
-      ? query.where(and(...conditions))
-      : query;
-    
-    // Execute query with pagination
-    const allRequests = await finalQuery
-      .orderBy(desc(paymentRequests.createdAt))
-      .limit(limit)
-      .offset(offset)
-      .catch(() => []); // Return empty array if table doesn't exist or query fails
-    
-    // Get total count for pagination
-    const countQuery = db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(paymentRequests);
-    
-    if (conditions.length > 0) {
-      countQuery.where(and(...conditions));
+
+    const { data, count, error } = await query;
+
+    if (error) {
+      console.error('Admin payment requests fetch error:', error);
+      return NextResponse.json({ requests: [], total: 0, page, totalPages: 0 });
     }
-    
-    const totalResultArray = await countQuery.catch(() => []);
-    const totalResult = totalResultArray?.[0];
-    
+
+    const requests = (data || []).map((r: any) => ({
+      id: r.id,
+      userId: r.user_id,
+      userName: r.users?.full_name || 'User',
+      userEmail: r.users?.email || '',
+      type: r.type,
+      amount: Number(r.amount || 0),
+      status: r.status,
+      paymentMethod: r.payment_method,
+      receiptUrl: r.receipt_url,
+      rejectionReason: r.rejection_reason,
+      adminNotes: r.admin_notes,
+      orderId: r.order_id,
+      orderData: r.order_data,
+      paymentAccountId: r.payment_account_id,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+
     return NextResponse.json({
-      requests: allRequests.map(request => ({
-        ...request,
-        amount: Number(request.amount),
-      })),
-      pagination: {
-        page,
-        limit,
-        total: totalResult?.count || 0,
-        totalPages: Math.ceil((totalResult?.count || 0) / limit),
-      },
+      requests,
+      total: count || 0,
+      page,
+      totalPages: Math.ceil((count || 0) / limit),
     });
   } catch (error: any) {
     if (error.message === "Unauthorized") {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
     console.error("Admin payment requests error:", error);
-    return NextResponse.json({ message: "Failed to fetch payment requests" }, { status: 500 });
+    return NextResponse.json({ message: "Failed to fetch requests" }, { status: 500 });
   }
 }

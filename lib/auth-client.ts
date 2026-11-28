@@ -1,18 +1,8 @@
 'use client';
 
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from './supabase-client';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    autoRefreshToken: true,
-    persistSession: true,
-    detectSessionInUrl: false, // Disable email link detection for OTP flow
-    flowType: 'implicit' // Change to implicit for OTP
-  }
-});
+export { supabase };
 
 // Email validation regex - only Gmail and Outlook
 export const ALLOWED_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@(gmail\.com|outlook\.com|hotmail\.com|live\.com)$/i;
@@ -29,7 +19,7 @@ export enum UserRole {
   PARTNER = 'partner'
 }
 
-// Client-side auth helper functions (using backend API)
+// Client-side auth helper functions using native Supabase Auth
 export const signUp = async (email: string, password: string, fullName: string) => {
   // Validate email domain
   if (!validateEmail(email)) {
@@ -37,26 +27,51 @@ export const signUp = async (email: string, password: string, fullName: string) 
   }
 
   try {
-    // Use backend API instead of direct Supabase client
-    const response = await fetch('/api/auth/register', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
+    const { data, error } = await supabase.auth.signUp({
+      email: email.toLowerCase().trim(),
+      password,
+      options: {
+        data: {
+          full_name: fullName,
+        },
       },
-      body: JSON.stringify({
-        fullName,
-        email,
-        password,
-      }),
     });
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || 'Registration failed');
+    if (error) {
+      throw error;
     }
 
-    return data;
+    if (!data.user) {
+      throw new Error('Registration failed');
+    }
+
+    // Sync profile to public.users table
+    try {
+      await fetch('/api/users/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          id: data.user.id,
+          email: data.user.email,
+          fullName,
+        }),
+      });
+    } catch (syncError) {
+      console.warn('Profile sync background notice:', syncError);
+    }
+
+    const requiresVerification = !data.session && !data.user.email_confirmed_at;
+
+    return {
+      user: data.user,
+      session: data.session,
+      requiresVerification,
+      message: requiresVerification
+        ? 'Verification code sent to your email'
+        : 'Registration successful!',
+    };
   } catch (error) {
     console.error('Signup error:', error);
     throw error;
@@ -66,21 +81,38 @@ export const signUp = async (email: string, password: string, fullName: string) 
 // OTP Verification function
 export const verifyOTP = async (email: string, otp: string) => {
   const { data, error } = await supabase.auth.verifyOtp({
-    email,
+    email: email.toLowerCase().trim(),
     token: otp,
-    type: 'signup' // Use 'signup' type for signUp flow
+    type: 'signup'
   });
 
   if (error) throw error;
+
+  // Sync user profile after successful verification
+  if (data.user) {
+    try {
+      await fetch('/api/users/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: data.user.id,
+          email: data.user.email,
+          fullName: data.user.user_metadata?.full_name || data.user.email?.split('@')[0],
+        }),
+      });
+    } catch (e) {
+      console.warn('Sync post-verification notice:', e);
+    }
+  }
+
   return data;
 };
 
 // Resend OTP function
 export const resendOTP = async (email: string) => {
-  // Use resend method for signup OTP
   const { data, error } = await supabase.auth.resend({
     type: 'signup',
-    email: email
+    email: email.toLowerCase().trim()
   });
 
   if (error) throw error;
@@ -89,11 +121,29 @@ export const resendOTP = async (email: string) => {
 
 export const signIn = async (email: string, password: string) => {
   const { data, error } = await supabase.auth.signInWithPassword({
-    email,
+    email: email.toLowerCase().trim(),
     password
   });
 
   if (error) throw error;
+
+  // Sync user profile on sign-in
+  if (data.user) {
+    try {
+      await fetch('/api/users/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: data.user.id,
+          email: data.user.email,
+          fullName: data.user.user_metadata?.full_name || data.user.email?.split('@')[0],
+        }),
+      });
+    } catch (e) {
+      console.warn('Sync on signin notice:', e);
+    }
+  }
+
   return data;
 };
 

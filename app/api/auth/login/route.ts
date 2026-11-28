@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { storage } from "@/server/storage";
-import bcrypt from "bcrypt";
+import { AdminService, UsersService } from "@/lib/services";
+import { getSupabaseServerClient } from "@/lib/supabase-client";
 
 export async function POST(request: NextRequest) {
   try {
@@ -12,45 +12,49 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const cleanEmail = String(email).toLowerCase().trim();
     
-    // First check if this is an admin login
-    const admin = await storage.getAdminByEmail(email);
+    // 1. First check if this is an admin login
+    const admin = await AdminService.login(cleanEmail, password);
     if (admin) {
-      const isValidPassword = await bcrypt.compare(password, admin.password);
-      if (!isValidPassword) {
-        return NextResponse.json(
-          { message: "Invalid credentials" },
-          { status: 401 }
-        );
-      }
-      
-      await storage.updateAdminLastLogin(admin.id);
-      const { password: _, ...adminWithoutPassword } = admin;
-      return NextResponse.json({ ...adminWithoutPassword, userType: "admin" });
+      return NextResponse.json({ ...admin, userType: "admin" });
     }
     
-    // Otherwise check regular user login
-    const user = await storage.getUserByEmail(email);
-    if (!user) {
+    // 2. Otherwise authenticate via Supabase Auth
+    const client = getSupabaseServerClient();
+    const { data, error } = await client.auth.signInWithPassword({
+      email: cleanEmail,
+      password,
+    });
+
+    if (error || !data.user) {
       return NextResponse.json(
-        { message: "Invalid credentials" },
+        { message: error?.message || "Invalid credentials" },
         { status: 401 }
       );
     }
-    
-    const isValidPassword = await bcrypt.compare(password, user.password);
-    if (!isValidPassword) {
-      return NextResponse.json(
-        { message: "Invalid credentials" },
-        { status: 401 }
+
+    // 3. Ensure profile in public.users is synced
+    let userProfile = await UsersService.getById(data.user.id);
+    if (!userProfile) {
+      userProfile = await UsersService.syncFromAuth(
+        data.user.id,
+        cleanEmail,
+        data.user.user_metadata?.full_name
       );
     }
-    
-    const { password: _, ...userWithoutPassword } = user;
-    return NextResponse.json({ ...userWithoutPassword, userType: "user" });
+
+    return NextResponse.json({
+      ...(userProfile || {}),
+      userType: "user",
+      session: data.session,
+      token: data.session?.access_token,
+      refreshToken: data.session?.refresh_token,
+    });
   } catch (error: any) {
     return NextResponse.json(
-      { message: error.message },
+      { message: error.message || "Failed to log in" },
       { status: 500 }
     );
   }

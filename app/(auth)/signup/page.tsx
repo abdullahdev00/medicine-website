@@ -151,8 +151,18 @@ export default function SignupPage() {
       console.error('Signup error:', error);
       
       // Handle specific signup errors
-      if (error.message?.includes('User already registered')) {
-        setErrors(prev => ({ ...prev, email: "Email already exists" }));
+      if (error.message?.includes('User already registered') || error.message?.includes('already registered')) {
+        setErrors(prev => ({ ...prev, email: "This email is already registered. Please login instead." }));
+      } else if (error.message?.includes('rate limit') || error.message?.includes('rate_limit')) {
+        setErrors(prev => ({ 
+          ...prev, 
+          email: "Supabase email rate limit exceeded. Please disable 'Confirm email' in Supabase Dashboard (Authentication -> Providers -> Email) or wait a few minutes." 
+        }));
+        toast({
+          title: "Email Rate Limit Reached",
+          description: "Supabase free mailer limits confirmation emails to 3-4/hr. Turn off 'Confirm email' in your Supabase Dashboard to enable instant signup.",
+          variant: "destructive",
+        });
       } else if (error.message?.includes('Password')) {
         setErrors(prev => ({ ...prev, password: error.message }));
       } else {
